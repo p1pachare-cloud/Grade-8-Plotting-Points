@@ -1,7 +1,9 @@
 // Audio engine for Grade 8 Plotting Points
 // Supports Web Audio API synthesized sound effects and ElevenLabs narration integration
+import { audioMap } from './audioMap.js';
 
 let currentAudio = null;
+let narrationToken = 0;
 
 export const STYLE_SETTINGS = {
   celebration:   { stability: 0.12, similarity_boost: 0.45, style: 0.75, use_speaker_boost: true },
@@ -22,6 +24,7 @@ export const celebrate = (text) => ({ text, style: 'celebration' });
 export const instruct = (text) => ({ text, style: 'instruction' });
 
 export function stopNarration() {
+  narrationToken++;
   if (typeof window !== 'undefined' && window.speechSynthesis) {
     try {
       window.speechSynthesis.cancel();
@@ -40,10 +43,63 @@ export function unlockAudio() {
   getAudioContext();
 }
 
+function playAudioFile(src, token) {
+  return new Promise((resolve) => {
+    if (typeof Audio === 'undefined' || token !== narrationToken) {
+      resolve(false);
+      return;
+    }
+    const audio = new Audio(src);
+    currentAudio = audio;
+    const finish = (ok) => {
+      if (currentAudio === audio) currentAudio = null;
+      audio.onended = null;
+      audio.onerror = null;
+      resolve(ok);
+    };
+    audio.onended = () => finish(true);
+    audio.onerror = () => finish(false);
+    audio.play().catch(() => finish(false));
+  });
+}
+
+function speakText(text, token) {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !window.speechSynthesis || token !== narrationToken) {
+      resolve();
+      return;
+    }
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 0.95;
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      resolve();
+    }
+  });
+}
+
 export async function narrate(segments, enabled = true) {
   stopNarration();
-  if (!enabled || !segments) return;
-  // Fallback: If voice narration files are loaded, plays sequentially.
+  if (!enabled || !segments || typeof window === 'undefined') return;
+
+  const token = narrationToken;
+  const list = Array.isArray(segments) ? segments : [segments];
+
+  for (const segment of list) {
+    if (token !== narrationToken) return;
+    const text = typeof segment === 'string' ? segment : segment?.text;
+    if (!text) continue;
+
+    const src = audioMap[text];
+    if (src) {
+      const played = await playAudioFile(src, token);
+      if (played || token !== narrationToken) continue;
+    }
+    await speakText(text, token);
+  }
 }
 
 // Synthesized UI sound effects via Web Audio API (zero latency, no external file reliance)
